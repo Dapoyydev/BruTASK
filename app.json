@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "BRUTASK",
+    "slug": "brutask",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#FFFDF5",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.brutask.app"
+    },
+    "android": {
+      "package": "com.brutask.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#FFDE00",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-sqlite",
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "color": "#FFDE00"
+        }
+      ],
+      "@react-native-community/datetimepicker"
+    ],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}
