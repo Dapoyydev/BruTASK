@@ -15,9 +15,7 @@
       "package": "com.brutask.app",
       "adaptiveIcon": {
         "backgroundColor": "#FFDE00",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "foregroundImage": "./assets/android-icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -34,6 +32,11 @@
     ],
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "d00ed48c-d90a-435a-a265-4b2d553597be"
+      }
     }
   }
 }
