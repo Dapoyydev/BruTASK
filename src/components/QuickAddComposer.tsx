@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Dimensions,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -164,6 +165,24 @@ export function QuickAddComposer({ bottomInset, onCreateTask }: QuickAddComposer
   const [pickerMode, setPickerMode] = useState<'date' | 'time' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // Android edge-to-edge no longer resizes the window for the keyboard,
+  // so track its height and lift the composer above it manually.
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const morph = useSharedValue(0);
 
@@ -175,7 +194,21 @@ export function QuickAddComposer({ bottomInset, onCreateTask }: QuickAddComposer
 
   const screen = Dimensions.get('window');
   const expandedWidth = Math.min(screen.width - 28, 480);
-  const maxScrollHeight = Math.min(370, Math.round(screen.height * 0.44));
+  const baseBottom = Math.max(bottomInset, 14) + 10;
+  const keyboardOpen = keyboardHeight > 0;
+  // Sit just above the keyboard on Android; iOS is handled by
+  // KeyboardAvoidingView's padding behavior below.
+  const anchorBottom =
+    Platform.OS === 'android' && keyboardOpen ? keyboardHeight + 10 : baseBottom;
+  // Shrink the form while the keyboard is open so the header and the
+  // Batal/Simpan footer stay on screen instead of sliding off the top.
+  const availableHeight =
+    screen.height - (keyboardOpen ? keyboardHeight + 10 : baseBottom) - 24;
+  const composerMaxHeight = Math.max(280, Math.min(500, availableHeight));
+  const maxScrollHeight = Math.max(
+    140,
+    Math.min(370, Math.round(screen.height * 0.44), composerMaxHeight - 116)
+  );
 
   const containerAnimStyle = useAnimatedStyle(() => {
     const width = reducedMotion
@@ -215,6 +248,7 @@ export function QuickAddComposer({ bottomInset, onCreateTask }: QuickAddComposer
   };
 
   const closeComposer = () => {
+    Keyboard.dismiss();
     setExpanded(false);
     setPickerMode(null);
     setError(null);
@@ -283,7 +317,7 @@ export function QuickAddComposer({ bottomInset, onCreateTask }: QuickAddComposer
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         pointerEvents="box-none"
-        style={[styles.anchor, { bottom: Math.max(bottomInset, 14) + 10 }]}
+        style={[styles.anchor, { bottom: anchorBottom }]}
       >
         <View style={styles.morphOuter}>
           <View pointerEvents="none" style={styles.morphShadow} />
@@ -298,7 +332,7 @@ export function QuickAddComposer({ bottomInset, onCreateTask }: QuickAddComposer
                 <Text style={styles.fabPlus}>+</Text>
               </Pressable>
             ) : (
-              <View style={styles.composerBody}>
+              <View style={[styles.composerBody, { maxHeight: composerMaxHeight }]}>
                 <View style={styles.composerHeader}>
                   <Text style={styles.composerTitle}>TUGAS BARU</Text>
                   <Pressable onPress={closeComposer} hitSlop={8} style={styles.closeBtn}>

@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Dimensions,
+  Keyboard,
+  KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
@@ -65,12 +68,40 @@ export function ShareWhatsAppModal({
   const [scope, setScope] = useState<ShareScope>('ACTIVE');
   const [message, setMessage] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // Android edge-to-edge no longer resizes the window for the keyboard,
+  // so track its height and keep the card above it manually.
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (!visible) return;
     setMessage(formatTasksForWhatsApp(tasks, scope, now));
     setError(null);
   }, [visible, tasks, scope, now]);
+
+  const screen = Dimensions.get('window');
+  const keyboardOpen = keyboardHeight > 0;
+  const availableHeight = screen.height - (keyboardOpen ? keyboardHeight : 0) - 32;
+  const previewMaxHeight = Math.max(90, Math.min(280, availableHeight - 260));
+
+  const handleClose = () => {
+    Keyboard.dismiss();
+    onClose();
+  };
 
   if (!visible) return null;
 
@@ -105,15 +136,22 @@ export function ShareWhatsAppModal({
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.root}>
-        <Pressable style={[StyleSheet.absoluteFill, styles.backdrop]} onPress={onClose} />
+    <Modal visible transparent animationType="fade" onRequestClose={handleClose}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[
+          styles.root,
+          Platform.OS === 'android' &&
+            keyboardOpen && { paddingBottom: keyboardHeight + 16 },
+        ]}
+      >
+        <Pressable style={[StyleSheet.absoluteFill, styles.backdrop]} onPress={handleClose} />
         <View style={styles.outer}>
           <View pointerEvents="none" style={styles.shadow} />
           <View style={styles.card}>
             <View style={styles.header}>
               <Text style={styles.headerTitle}>EXPORT TEKS / WHATSAPP</Text>
-              <Pressable onPress={onClose} hitSlop={8} style={styles.closeBtn}>
+              <Pressable onPress={handleClose} hitSlop={8} style={styles.closeBtn}>
                 <Text style={styles.closeText}>✕</Text>
               </Pressable>
             </View>
@@ -150,7 +188,13 @@ export function ShareWhatsAppModal({
                   onChangeText={setMessage}
                   multiline
                   textAlignVertical="top"
-                  style={styles.previewBox}
+                  style={[
+                    styles.previewBox,
+                    {
+                      minHeight: Math.min(190, previewMaxHeight),
+                      maxHeight: previewMaxHeight,
+                    },
+                  ]}
                 />
               </View>
 
@@ -178,7 +222,7 @@ export function ShareWhatsAppModal({
             </View>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

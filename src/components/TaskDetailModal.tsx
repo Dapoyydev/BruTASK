@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Dimensions,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -81,6 +82,24 @@ export function TaskDetailModal({
   const [pickerTarget, setPickerTarget] = useState<PickerTarget>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // Android edge-to-edge no longer resizes the window for the keyboard,
+  // so track its height and keep the card above it manually.
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   // Shared Element transition values (morph from tapped card rect to modal frame)
   const progress = useSharedValue(0);
@@ -105,6 +124,11 @@ export function TaskDetailModal({
 
   const screen = Dimensions.get('window');
   const targetWidth = Math.min(screen.width - 28, 480);
+  const keyboardOpen = keyboardHeight > 0;
+  // Space left above the keyboard; shrink the scroll area into it so the
+  // header and footer buttons stay visible while typing.
+  const availableHeight = screen.height - (keyboardOpen ? keyboardHeight : 0) - 28;
+  const scrollMaxHeight = Math.max(160, Math.min(460, availableHeight - 140));
   const startYOffset = originRect ? originRect.y - screen.height * 0.12 : 40;
   const startScale = originRect ? Math.max(0.85, Math.min(1, originRect.width / targetWidth)) : 0.94;
 
@@ -187,17 +211,32 @@ export function TaskDetailModal({
     ]);
   };
 
+  const handleClose = () => {
+    Keyboard.dismiss();
+    onClose();
+  };
+
   return (
-    <Modal visible transparent animationType="none" onRequestClose={onClose}>
+    <Modal visible transparent animationType="none" onRequestClose={handleClose}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.root}
+        style={[
+          styles.root,
+          Platform.OS === 'android' &&
+            keyboardOpen && { paddingBottom: keyboardHeight + 14 },
+        ]}
       >
         <Animated.View style={[styles.backdrop, backdropAnimStyle]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
         </Animated.View>
 
-        <Animated.View style={[styles.cardOuter, { width: targetWidth }, modalAnimStyle]}>
+        <Animated.View
+          style={[
+            styles.cardOuter,
+            { width: targetWidth, maxHeight: keyboardOpen ? availableHeight : '88%' },
+            modalAnimStyle,
+          ]}
+        >
           <View pointerEvents="none" style={styles.cardShadow} />
           <View style={styles.card}>
             {/* Shared element priority strip preserved in detail modal */}
@@ -206,13 +245,13 @@ export function TaskDetailModal({
             <View style={styles.cardInner}>
               <View style={styles.header}>
                 <Text style={styles.headerTitle}>DETAIL TUGAS</Text>
-                <Pressable onPress={onClose} hitSlop={8} style={styles.closeBtn}>
+                <Pressable onPress={handleClose} hitSlop={8} style={styles.closeBtn}>
                   <Text style={styles.closeBtnText}>✕</Text>
                 </Pressable>
               </View>
 
               <ScrollView
-                style={styles.scroll}
+                style={[styles.scroll, { maxHeight: scrollMaxHeight }]}
                 contentContainerStyle={styles.scrollContent}
                 keyboardShouldPersistTaps="handled"
               >
