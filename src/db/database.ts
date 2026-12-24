@@ -10,6 +10,13 @@ import {
   Task,
   UpdateTaskInput,
 } from '../types/task';
+import {
+  CourseSchedule,
+  CreateCourseScheduleInput,
+  normalizeCourseScheduleInput,
+  ScheduleDay,
+  ScheduleKind,
+} from '../types/schedule';
 import { computeNextOccurrence } from '../logic/rrule';
 import { validateTaskTitle } from '../logic/taskFilters';
 
@@ -32,6 +39,38 @@ interface TaskRow {
   etag: string | null;
   sync_status: SyncStatus;
   updated_at: string;
+}
+
+interface CourseScheduleRow {
+  id: string;
+  course_name: string;
+  day: number;
+  start_time: string;
+  end_time: string;
+  room: string | null;
+  lecturer: string | null;
+  class_name: string | null;
+  semester: number | null;
+  kind: ScheduleKind;
+  created_at: string;
+  updated_at: string;
+}
+
+function mapRowToCourseSchedule(row: CourseScheduleRow): CourseSchedule {
+  return {
+    id: row.id,
+    course_name: row.course_name,
+    day: row.day as ScheduleDay,
+    start_time: row.start_time,
+    end_time: row.end_time,
+    room: row.room,
+    lecturer: row.lecturer,
+    class_name: row.class_name,
+    semester: row.semester,
+    kind: row.kind,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
 }
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -95,6 +134,24 @@ export function initDatabase(): Promise<SQLite.SQLiteDatabase> {
           next_sync_token TEXT,
           last_synced_at TEXT
         );
+
+        CREATE TABLE IF NOT EXISTS course_schedule (
+          id TEXT PRIMARY KEY NOT NULL,
+          course_name TEXT NOT NULL,
+          day INTEGER NOT NULL CHECK (day BETWEEN 1 AND 7),
+          start_time TEXT NOT NULL,
+          end_time TEXT NOT NULL,
+          room TEXT,
+          lecturer TEXT,
+          class_name TEXT,
+          semester INTEGER,
+          kind TEXT NOT NULL DEFAULT 'TEORI' CHECK (kind IN ('TEORI', 'PRAKTIKUM')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_course_schedule_day_time
+          ON course_schedule (day, start_time);
       `);
       return db;
     })();
@@ -283,4 +340,67 @@ export async function toggleTaskCompletion(
 export async function snoozeTaskReminder(id: string, minutes: number): Promise<Task> {
   const snoozedAt = new Date(Date.now() + minutes * 60 * 1000).toISOString();
   return updateTask(id, { remind_at: snoozedAt });
+}
+
+// --- Jadwal mata kuliah mingguan (terpisah dari tugas) ---
+
+export async function listCourseSchedules(): Promise<CourseSchedule[]> {
+  const db = await initDatabase();
+  const rows = await db.getAllAsync<CourseScheduleRow>(
+    'SELECT * FROM course_schedule ORDER BY day ASC, start_time ASC, course_name ASC'
+  );
+  return rows.map(mapRowToCourseSchedule);
+}
+
+export async function createCourseSchedules(
+  inputs: CreateCourseScheduleInput[]
+): Promise<CourseSchedule[]> {
+  const normalized = inputs.map(normalizeCourseScheduleInput);
+  if (normalized.length === 0) return [];
+
+  const db = await initDatabase();
+  const now = new Date().toISOString();
+  const created: CourseSchedule[] = normalized.map((entry) => ({
+    ...entry,
+    id: Crypto.randomUUID(),
+    created_at: now,
+    updated_at: now,
+  }));
+
+  await db.withTransactionAsync(async () => {
+    for (const entry of created) {
+      await db.runAsync(
+        `INSERT INTO course_schedule (
+          id, course_name, day, start_time, end_time, room, lecturer,
+          class_name, semester, kind, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        entry.id,
+        entry.course_name,
+        entry.day,
+        entry.start_time,
+        entry.end_time,
+        entry.room,
+        entry.lecturer,
+        entry.class_name,
+        entry.semester,
+        entry.kind,
+        entry.created_at,
+        entry.updated_at
+      );
+    }
+  });
+
+  return created;
+}
+
+export async function createCourseSchedule(
+  input: CreateCourseScheduleInput
+): Promise<CourseSchedule> {
+  const [created] = await createCourseSchedules([input]);
+  return created;
+}
+
+export async function deleteCourseSchedule(id: string): Promise<void> {
+  const db = await initDatabase();
+  await db.runAsync('DELETE FROM course_schedule WHERE id = ?', id);
 }

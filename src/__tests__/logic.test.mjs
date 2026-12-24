@@ -16,6 +16,12 @@ import {
   formatDueShort,
 } from '../utils/dateFormat.ts';
 import { buildWhatsAppUrl, formatTasksForWhatsApp } from '../logic/shareSchedule.ts';
+import {
+  groupScheduleRows,
+  parseClassSemester,
+  parseScheduleText,
+  parseTimeRange,
+} from '../logic/scheduleImport.ts';
 
 function makeTask(overrides = {}) {
   return {
@@ -258,4 +264,96 @@ test('WhatsApp text export groups active tasks, filters #KELOMPOK, and encodes U
   const waUrl = buildWhatsAppUrl(kelompokText);
   assert.ok(waUrl.startsWith('https://wa.me/?text='));
   assert.ok(waUrl.includes('%23KELOMPOK'));
+});
+
+test('Schedule import parses TSV with Indonesian header, 5A pattern, and dotted time range', () => {
+  const text = [
+    'Hari\tJam\tMata Kuliah\tKelas\tSemester\tRuang\tDosen\tJenis',
+    'Senin\t08.00-09.40\tPemrograman Web\tA\t5\tR. 201\tDr. Sari\tTeori',
+    'Selasa\t10:00–11:40\tBasis Data\t5A\t\tLab Komputer 2\tPak Budi\tPraktikum',
+    'Rabu\t13.00-14.40\tJaringan Komputer\tB\t5\tR. 305\tBu Ani\tTeori',
+  ].join('\n');
+
+  const { rows, failed } = parseScheduleText(text);
+  assert.equal(failed.length, 0);
+  assert.equal(rows.length, 3);
+
+  assert.equal(rows[0].course_name, 'Pemrograman Web');
+  assert.equal(rows[0].day, 1);
+  assert.equal(rows[0].start_time, '08:00');
+  assert.equal(rows[0].end_time, '09:40');
+  assert.equal(rows[0].class_name, 'A');
+  assert.equal(rows[0].semester, 5);
+  assert.equal(rows[0].kind, 'TEORI');
+
+  // Pola ringkas 5A di kolom kelas mengisi kelas + semester sekaligus.
+  assert.equal(rows[1].class_name, 'A');
+  assert.equal(rows[1].semester, 5);
+  assert.equal(rows[1].kind, 'PRAKTIKUM');
+  assert.equal(rows[1].start_time, '10:00');
+  assert.equal(rows[1].end_time, '11:40');
+});
+
+test('Schedule import reports broken rows with a reason instead of dropping them', () => {
+  const text = [
+    'Hari\tJam\tMata Kuliah\tKelas\tSemester',
+    'Kamis\tbukan jam\tBaris Rusak\tA\t5',
+    'baris ngawur tanpa hari dan jam',
+  ].join('\n');
+
+  const { rows, failed } = parseScheduleText(text);
+  assert.equal(rows.length, 0);
+  assert.equal(failed.length, 2);
+  assert.match(failed[0].reason, /jam/i);
+  assert.equal(failed[0].lineNumber, 2);
+});
+
+test('Schedule import groups by semester then class, preselecting semester 5 class A', () => {
+  const text = [
+    'Hari\tJam\tMata Kuliah\tKelas\tSemester\tJenis',
+    'Senin\t08.00-09.40\tPemrograman Web\tA\t5\tTeori',
+    'Selasa\t10.00-11.40\tBasis Data\tA\t5\tPraktikum',
+    'Rabu\t13.00-14.40\tJaringan Komputer\tB\t5\tTeori',
+    'Kamis\t08.00-09.40\tAlgoritma\tA\t3\tTeori',
+  ].join('\n');
+
+  const groups = groupScheduleRows(parseScheduleText(text).rows);
+  assert.deepEqual(
+    groups.map((group) => group.label),
+    ['SEMESTER 3 · KELAS A', 'SEMESTER 5 · KELAS A', 'SEMESTER 5 · KELAS B']
+  );
+
+  const mine = groups.find((group) => group.label === 'SEMESTER 5 · KELAS A');
+  assert.ok(mine);
+  assert.equal(mine.defaultSelected, true);
+  assert.equal(mine.rows.length, 2);
+  assert.equal(groups[0].defaultSelected, false);
+  assert.equal(groups[2].defaultSelected, false);
+});
+
+test('Schedule import understands class-semester spellings and section headings', () => {
+  assert.deepEqual(parseClassSemester('5A'), { class_name: 'A', semester: 5 });
+  assert.deepEqual(parseClassSemester('A-5'), { class_name: 'A', semester: 5 });
+  assert.deepEqual(parseClassSemester('Kelas A Semester 5'), {
+    class_name: 'A',
+    semester: 5,
+  });
+  assert.deepEqual(parseClassSemester('Sem 5 A'), { class_name: 'A', semester: 5 });
+  assert.deepEqual(parseTimeRange('08.00-09.40'), {
+    start_time: '08:00',
+    end_time: '09:40',
+  });
+
+  const text = [
+    'JADWAL KULIAH SEMESTER GANJIL',
+    'SEMESTER 5 KELAS A',
+    'Senin 08.00-09.40 Pemrograman Web R. 201 Teori',
+    'Rabu 10.00-11.40 Basis Data Praktikum Lab Komputer 2',
+  ].join('\n');
+  const { rows, failed } = parseScheduleText(text);
+  assert.equal(failed.length, 0);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].semester, 5);
+  assert.equal(rows[0].class_name, 'A');
+  assert.equal(rows[1].kind, 'PRAKTIKUM');
 });

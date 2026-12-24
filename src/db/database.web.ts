@@ -7,11 +7,36 @@ import {
   Task,
   UpdateTaskInput,
 } from '../types/task';
+import {
+  CourseSchedule,
+  CreateCourseScheduleInput,
+  normalizeCourseScheduleInput,
+} from '../types/schedule';
 import { computeNextOccurrence } from '../logic/rrule';
 import { validateTaskTitle } from '../logic/taskFilters';
 
 // shortcut: web preview uses localStorage instead of expo-sqlite WASM (which requires COOP/COEP headers); mobile uses src/db/database.ts
 const STORAGE_KEY = 'brutask_tasks_v1';
+const SCHEDULE_STORAGE_KEY = 'brutask_course_schedule_v1';
+
+function readAllSchedules(): CourseSchedule[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(SCHEDULE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CourseSchedule[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeAllSchedules(schedules: CourseSchedule[]): void {
+  try {
+    globalThis.localStorage?.setItem(SCHEDULE_STORAGE_KEY, JSON.stringify(schedules));
+  } catch {
+    // Ignore storage quota errors in restricted webviews
+  }
+}
 
 function readAll(): Task[] {
   try {
@@ -197,4 +222,46 @@ export async function toggleTaskCompletion(
 export async function snoozeTaskReminder(id: string, minutes: number): Promise<Task> {
   const snoozedAt = new Date(Date.now() + minutes * 60 * 1000).toISOString();
   return updateTask(id, { remind_at: snoozedAt });
+}
+
+// --- Jadwal mata kuliah mingguan (terpisah dari tugas) ---
+
+export async function listCourseSchedules(): Promise<CourseSchedule[]> {
+  return readAllSchedules().sort(
+    (a, b) =>
+      a.day - b.day ||
+      a.start_time.localeCompare(b.start_time) ||
+      a.course_name.localeCompare(b.course_name)
+  );
+}
+
+export async function createCourseSchedules(
+  inputs: CreateCourseScheduleInput[]
+): Promise<CourseSchedule[]> {
+  const normalized = inputs.map(normalizeCourseScheduleInput);
+  if (normalized.length === 0) return [];
+
+  const now = new Date().toISOString();
+  const created: CourseSchedule[] = normalized.map((entry) => ({
+    ...entry,
+    id: Crypto.randomUUID(),
+    created_at: now,
+    updated_at: now,
+  }));
+
+  const all = readAllSchedules();
+  all.push(...created);
+  writeAllSchedules(all);
+  return created;
+}
+
+export async function createCourseSchedule(
+  input: CreateCourseScheduleInput
+): Promise<CourseSchedule> {
+  const [created] = await createCourseSchedules([input]);
+  return created;
+}
+
+export async function deleteCourseSchedule(id: string): Promise<void> {
+  writeAllSchedules(readAllSchedules().filter((entry) => entry.id !== id));
 }

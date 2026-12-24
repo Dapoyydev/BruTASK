@@ -4,14 +4,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import { BORDERS, COLORS, FONTS, SHADOWS } from '../theme/tokens';
 import { CreateTaskInput, Task, TaskTab, UpdateTaskInput } from '../types/task';
+import { CourseSchedule, CreateCourseScheduleInput } from '../types/schedule';
 import {
   computeDailyProgress,
   countTasksByTab,
   filterTasksByTab,
 } from '../logic/taskFilters';
 import {
+  createCourseSchedules,
   createTask,
+  deleteCourseSchedule,
   initDatabase,
+  listCourseSchedules,
   listTasks,
   snoozeTaskReminder,
   softDeleteTask,
@@ -33,6 +37,11 @@ import { TaskDetailModal } from '../components/TaskDetailModal';
 import { QuickAddComposer } from '../components/QuickAddComposer';
 import { ShareWhatsAppModal } from '../components/ShareWhatsAppModal';
 import { BrutalButton } from '../components/BrutalButton';
+import { ScheduleSection } from '../components/ScheduleSection';
+import { ScheduleAddModal } from '../components/ScheduleAddModal';
+import { ScheduleImportModal } from '../components/ScheduleImportModal';
+
+type HomeMode = 'TUGAS' | 'JADWAL';
 
 const EMPTY_MESSAGES: Record<TaskTab, { title: string; subtitle: string }> = {
   HARI_INI: {
@@ -62,6 +71,10 @@ export function HomeScreen() {
   const [now, setNow] = useState(() => new Date());
   const [selected, setSelected] = useState<{ task: Task; rect: CardRect } | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [mode, setMode] = useState<HomeMode>('TUGAS');
+  const [schedules, setSchedules] = useState<CourseSchedule[]>([]);
+  const [scheduleAddOpen, setScheduleAddOpen] = useState(false);
+  const [scheduleImportOpen, setScheduleImportOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((message: string) => {
@@ -80,6 +93,11 @@ export function HomeScreen() {
     }
   }, []);
 
+  const reloadSchedules = useCallback(async () => {
+    const rows = await listCourseSchedules();
+    setSchedules(rows);
+  }, []);
+
   // Initialize DB + local notifications on mount
   useEffect(() => {
     let mounted = true;
@@ -88,8 +106,10 @@ export function HomeScreen() {
         await initDatabase();
         await configureNotifications();
         const rows = await listTasks();
+        const scheduleRows = await listCourseSchedules();
         if (mounted) {
           setTasks(rows);
+          setSchedules(scheduleRows);
           setLoading(false);
         }
         await resyncAllReminders(rows);
@@ -103,6 +123,7 @@ export function HomeScreen() {
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         reloadTasks(false);
+        reloadSchedules();
       }
     });
 
@@ -111,7 +132,7 @@ export function HomeScreen() {
       clearInterval(interval);
       appStateSub.remove();
     };
-  }, [reloadTasks]);
+  }, [reloadTasks, reloadSchedules]);
 
   // Listen for notification quick actions (SELESAI, TUNDA 10M, TUNDA 1J)
   useEffect(() => {
@@ -195,7 +216,26 @@ export function HomeScreen() {
   const handleRefresh = async () => {
     setRefreshing(true);
     await reloadTasks(true);
+    await reloadSchedules();
     setRefreshing(false);
+  };
+
+  const handleAddSchedule = async (input: CreateCourseScheduleInput) => {
+    await createCourseSchedules([input]);
+    await reloadSchedules();
+    showToast('JADWAL KULIAH DITAMBAHKAN');
+  };
+
+  const handleImportSchedules = async (inputs: CreateCourseScheduleInput[]) => {
+    const created = await createCourseSchedules(inputs);
+    await reloadSchedules();
+    showToast(`${created.length} JADWAL KULIAH DIIMPOR`);
+  };
+
+  const handleDeleteSchedule = async (id: string) => {
+    await deleteCourseSchedule(id);
+    await reloadSchedules();
+    showToast('JADWAL KULIAH DIHAPUS');
   };
 
   const emptyState = EMPTY_MESSAGES[activeTab];
@@ -232,11 +272,39 @@ export function HomeScreen() {
           </View>
         </View>
 
-        {/* Daily Progress + Streak */}
-        <ProgressCard progress={progress} />
+        {/* Mode Toggle: Tugas vs Jadwal Kuliah */}
+        <View style={styles.modeRow}>
+          <BrutalButton
+            label="TUGAS"
+            backgroundColor={mode === 'TUGAS' ? COLORS.yellow : COLORS.surface}
+            shadowOffset={SHADOWS.sm}
+            style={styles.modeButton}
+            onPress={() => setMode('TUGAS')}
+          />
+          <BrutalButton
+            label="JADWAL"
+            backgroundColor={mode === 'JADWAL' ? COLORS.blue : COLORS.surface}
+            shadowOffset={SHADOWS.sm}
+            style={styles.modeButton}
+            onPress={() => setMode('JADWAL')}
+          />
+        </View>
 
-        {/* 4 Automatic Tabs */}
-        <TabBar activeTab={activeTab} counts={tabCounts} onSelectTab={setActiveTab} />
+        {mode === 'JADWAL' ? (
+          <ScheduleSection
+            schedules={schedules}
+            now={now}
+            onAddPress={() => setScheduleAddOpen(true)}
+            onImportPress={() => setScheduleImportOpen(true)}
+            onDeleteSchedule={handleDeleteSchedule}
+          />
+        ) : (
+          <>
+            {/* Daily Progress + Streak */}
+            <ProgressCard progress={progress} />
+
+            {/* 4 Automatic Tabs */}
+            <TabBar activeTab={activeTab} counts={tabCounts} onSelectTab={setActiveTab} />
 
         {/* Task List */}
         <View style={styles.listSection}>
@@ -264,7 +332,9 @@ export function HomeScreen() {
               />
             ))
           )}
-        </View>
+            </View>
+          </>
+        )}
       </ScrollView>
 
       {/* Mechanical Toast Feedback */}
@@ -276,8 +346,24 @@ export function HomeScreen() {
         </View>
       )}
 
-      {/* Morphing FAB [+] -> Quick Add Composer */}
-      <QuickAddComposer bottomInset={insets.bottom} onCreateTask={handleCreateTask} />
+      {/* Morphing FAB [+] -> Quick Add Composer (mode tugas saja) */}
+      {mode === 'TUGAS' && (
+        <QuickAddComposer bottomInset={insets.bottom} onCreateTask={handleCreateTask} />
+      )}
+
+      {/* Tambah Jadwal Kuliah Manual */}
+      <ScheduleAddModal
+        visible={scheduleAddOpen}
+        onClose={() => setScheduleAddOpen(false)}
+        onSave={handleAddSchedule}
+      />
+
+      {/* Impor Jadwal Kuliah dari Teks Tempelan */}
+      <ScheduleImportModal
+        visible={scheduleImportOpen}
+        onClose={() => setScheduleImportOpen(false)}
+        onSave={handleImportSchedules}
+      />
 
       {/* Shared-Element Detail / Edit Modal */}
       <TaskDetailModal
@@ -356,6 +442,14 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: COLORS.ink,
     letterSpacing: 0.4,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 14,
+  },
+  modeButton: {
+    flex: 1,
   },
   listSection: {
     marginTop: 8,
